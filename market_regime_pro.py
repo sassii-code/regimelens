@@ -302,19 +302,33 @@ TICKER_NAMES = {
     "^GSPC":"S&P 500","^IXIC":"NASDAQ","^DJI":"Dow Jones",
 }
 
+FALLBACKS = {"^NSEI": "NIFTYBEES.NS", "^BSESN": "SENSEXBEES.NS"}
+
 @st.cache_data(ttl=3600)
 def load(ticker, start):
-    df = yf.download(ticker, start=start, progress=False)
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
-    df = df[["Open","High","Low","Close","Volume"]].dropna()
-    for col in df.columns:
-        df[col] = df[col].squeeze()
-    return df
+    attempts = [ticker] + ([FALLBACKS[ticker]] if ticker in FALLBACKS else [])
+    for sym in attempts:
+        df = yf.download(sym, start=start, progress=False)
+        if isinstance(df.columns, pd.MultiIndex):
+            df.columns = df.columns.get_level_values(0)
+        if df.empty:
+            continue
+        df = df[["Open", "High", "Low", "Close", "Volume"]].dropna()
+        if df.empty:
+            continue
+        for col in df.columns:
+            df[col] = df[col].squeeze()
+        df.attrs["source"] = sym
+        return df
+    raise ValueError(f"No data returned for {ticker}")
 
 with st.spinner("Fetching data…"):
-    df = load(ticker, start_date)
-
+    try:
+        df = load(ticker, start_date)
+    except ValueError:
+        st.error(f"Couldn't fetch data for {TICKER_NAMES[ticker]}. "
+                 "Yahoo Finance may be rate-limiting this symbol — try another index or retry shortly.")
+        st.stop()
 # Indicators
 df[f"MA{ma_fast}"] = df["Close"].rolling(ma_fast).mean()
 df[f"MA{ma_slow}"] = df["Close"].rolling(ma_slow).mean()
